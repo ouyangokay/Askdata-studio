@@ -1,0 +1,51 @@
+[
+  {
+    "id": "order_count_001",
+    "question": "一共有多少条订单？",
+    "category": "count",
+    "reference_sql": "SELECT COUNT(*) AS order_count FROM (SELECT order_id FROM orders_current UNION ALL SELECT order_id FROM orders_history) AS orders",
+    "ordered": false
+  },
+  {
+    "id": "region_count_001",
+    "question": "每个地区有多少条订单？",
+    "category": "group",
+    "reference_sql": "SELECT region, COUNT(*) AS order_count FROM (SELECT region FROM orders_current UNION ALL SELECT region FROM orders_history) AS orders GROUP BY region",
+    "ordered": false
+  },
+  {
+    "id": "region_sales_001",
+    "question": "每个地区的销售总金额是多少？",
+    "category": "aggregation",
+    "reference_sql": "SELECT region, SUM(paid_amount) AS total_sales FROM (SELECT region, paid_amount FROM orders_current UNION ALL SELECT region, paid_amount FROM orders_history) AS orders GROUP BY region",
+    "ordered": false
+  },
+  {
+    "id": "top_region_001",
+    "question": "哪个地区的销售总金额最高？",
+    "category": "ranking",
+    "reference_sql": "SELECT region, SUM(paid_amount) AS total_sales FROM (SELECT region, paid_amount FROM orders_current UNION ALL SELECT region, paid_amount FROM orders_history) AS orders GROUP BY region ORDER BY total_sales DESC LIMIT 1",
+    "ordered": true
+  },
+  {
+    "id": "customer_level_sales_001",
+    "question": "按客户等级统计销售总金额是多少？",
+    "category": "join",
+    "reference_sql": "SELECT c.customer_level, SUM(o.paid_amount) AS total_sales FROM (SELECT customer_id, paid_amount FROM orders_current UNION ALL SELECT customer_id, paid_amount FROM orders_history) AS o JOIN customers AS c ON o.customer_id = c.customer_id GROUP BY c.customer_level",
+    "ordered": false
+  },
+  {
+    "id": "august_paid_count_001",
+    "question": "2026 年 8 月，每个地区有多少条已支付订单？",
+    "category": "filter",
+    "reference_sql": "SELECT region, COUNT(*) AS order_count FROM (SELECT region, status, order_date FROM orders_current UNION ALL SELECT region, status, order_date FROM orders_history) AS orders WHERE status = '已支付' AND order_date >= '2026-08-01' AND order_date < '2026-09-01' GROUP BY region",
+    "ordered": false
+  },
+  {
+    "id": "august_customer_level_sales_001",
+    "question": "2026 年 8 月，各客户等级的已支付订单总金额是多少？",
+    "category": "join_filter",
+    "reference_sql": "SELECT c.customer_level, SUM(o.paid_amount) AS total_sales FROM (SELECT customer_id, paid_amount, status, order_date FROM orders_current UNION ALL SELECT customer_id, paid_amount, status, order_date FROM orders_history) AS o JOIN customers AS c ON o.customer_id = c.customer_id WHERE o.status = '已支付' AND o.order_date >= '2026-08-01' AND o.order_date < '2026-09-01' GROUP BY c.customer_level",
+    "ordered": false
+  }
+]
