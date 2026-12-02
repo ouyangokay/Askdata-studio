@@ -1,0 +1,37 @@
+/* Main navigation only: conversation history and context retain their layout. */
+.frontend-studio { flex-direction: column; }
+.studio-topbar {
+  display: flex;
+  align-items: center;
+  gap: 36px;
+  flex: none;
+  min-height: 76px;
+  padding: 12px 32px;
+  background: #1d6b4f;
+  color: #fff;
+  border-bottom: 1px solid #195b43;
+}
+.studio-topbar-brand { flex: none; }
+.studio-topbar-brand strong { display: block; font-size: 21px; font-weight: 400; line-height: 28px; }
+.studio-topbar-brand small { display: block; color: #d9eeea; font-size: 12px; margin-top: 3px; }
+.studio-topbar nav { display: flex; gap: 8px; }
+.studio-topbar nav button { min-height: 44px; padding: 0 20px; border-radius: 8px; font-size: 15px; white-space: nowrap; }
+.frontend-studio .studio-topbar button { color: #fff; }
+.frontend-studio .studio-topbar button:hover { color: #fff; background: #ffffff1f; }
+.frontend-studio .studio-topbar nav button.active { color: #1d6b4f; background: #fff; }
+.frontend-studio .studio-topbar button:focus-visible { outline-color: #fff; }
+.studio-topbar-account { display: flex; align-items: center; justify-content: flex-end; gap: 18px; margin-left: auto; color: #d9eeea; font-size: 12px; }
+.studio-topbar-account span { overflow-wrap: anywhere; }
+.studio-topbar-account button { flex: none; padding: 6px 0; white-space: nowrap; }
+.frontend-studio > .studio-main, .frontend-studio > .studio-existing { min-height: 0; }
+@media (max-width: 800px) {
+  .studio-topbar { gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
+  .studio-topbar-brand strong { font-size: 18px; }
+  .studio-topbar nav { order: 3; flex: 1 0 100%; }
+  .studio-topbar nav button { flex: 1; }
+  .studio-topbar-account { gap: 10px; max-width: 50%; font-size: 11px; }
+}
+@media (max-width: 380px) {
+  .studio-topbar-brand strong { font-size: 16px; }
+  .studio-topbar-account { max-width: 45%; }
+}

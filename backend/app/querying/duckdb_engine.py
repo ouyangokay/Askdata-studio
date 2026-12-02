@@ -11,6 +11,7 @@ import duckdb
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
+from sqlglot.optimizer.scope import traverse_scope
 
 from ..config import BASE_DIR
 from ..database import SCHEMA
@@ -27,8 +28,9 @@ class DuckDbEngine:
     CSV 文件名作为 SQL 表名使用。
     """
 
-    def __init__(self, database_root: Path | None = None) -> None:
+    def __init__(self, database_root: Path | None = None, *, require_managed_finance: bool = True) -> None:
         self.database_root = database_root or DATABASE_ROOT
+        self.require_managed_finance = require_managed_finance
 
     def execute(
         self,
@@ -40,10 +42,18 @@ class DuckDbEngine:
             safe_sql = self._validate_sql(database, sql, access_scope)
             with self.connect(database) as connection:
                 cursor = connection.execute(safe_sql)
-                raw_rows = cursor.fetchmany(201)
                 columns = [item[0] for item in cursor.description or []]
+                # DuckDB's Python timezone conversion otherwise requires optional pytz.
+                timezone_columns = {item[0] for item in cursor.description or [] if str(item[1]) == "TIMESTAMP WITH TIME ZONE"}
+                if timezone_columns:
+                    projections = []
+                    for name in columns:
+                        quoted = '"' + name.replace('"', '""') + '"'
+                        projections.append(f"CAST({quoted} AS VARCHAR) AS {quoted}" if name in timezone_columns else quoted)
+                    cursor = connection.execute(f"SELECT {', '.join(projections)} FROM ({safe_sql}) AS serialized_result")
+                raw_rows = cursor.fetchmany(201)
                 rows = [
-                    {column: self._json_value(value) for column, value in zip(columns, row)}
+                    {column: datetime.fromisoformat(value).isoformat() if column in timezone_columns and value is not None else self._json_value(value) for column, value in zip(columns, row)}
                     for row in raw_rows[:200]
                 ]
             return SqlExecution(safe_sql, True, columns, rows)
@@ -68,9 +78,75 @@ class DuckDbEngine:
                     f'CREATE VIEW "{table}" AS '
                     f"SELECT * FROM read_csv_auto('{path}', header=true, sample_size=-1)"
                 )
+            if {"payment_events", "refund_events"} <= {path.stem for path in csv_files}:
+                connection.execute("""
+                    CREATE VIEW cashflow_events AS
+                    SELECT 'payment:' || payment_id::VARCHAR AS event_id,
+                           'payment' AS event_type, paid_at::TIMESTAMPTZ AS occurred_at,
+                           region_snapshot::VARCHAR AS region,
+                           customer_level_snapshot::VARCHAR AS customer_level,
+                           amount_minor::BIGINT AS signed_amount_minor,
+                           amount_minor::BIGINT AS payment_minor, 0::BIGINT AS refund_minor
+                    FROM payment_events WHERE status = 'success'
+                    UNION ALL
+                    SELECT 'refund:' || r.refund_id::VARCHAR, 'refund', r.refunded_at::TIMESTAMPTZ,
+                           p.region_snapshot::VARCHAR, p.customer_level_snapshot::VARCHAR,
+                           -r.amount_minor::BIGINT, 0::BIGINT, r.amount_minor::BIGINT
+                    FROM refund_events r JOIN payment_events p USING (payment_id)
+                    WHERE r.status = 'success' AND p.status = 'success'
+                """)
             yield connection
         finally:
             connection.close()
+
+    def execute_analysis(self, database, sql, access_scope, execution_context, execution_control=None):
+        from .analysis_scope import analysis_relation_catalog
+        from .analysis_sql_guard import validate_analysis_sql, AnalysisSqlRejected
+        from ..models import AnalysisExecutionContext
+        try:
+            context = AnalysisExecutionContext.model_validate(execution_context)
+            required = {"payment_events", "refund_events", "orders_current", "orders_history", "customers", "products"}
+            if (database != "askdata_mock" or access_scope is None or
+                "admin" not in access_scope.roles or context.user_id != access_scope.user_id or
+                not all(access_scope.allows_table(database, table) for table in required)):
+                raise AnalysisSqlRejected("permission_denied", "Analysis identity or source permissions denied", sql)
+            if execution_control is not None: execution_control.check()
+            catalog = analysis_relation_catalog(context)
+            verified = validate_analysis_sql(sql, context, catalog)
+            with self.connect_analysis(database, context, execution_control) as (connection, _):
+                if execution_control is not None: execution_control.check()
+                cursor = connection.execute(verified["sql"])
+                columns = [column[0] for column in cursor.description]
+                # Normalize timestamps without depending on optional pytz.
+                if any(str(column[1]) == "TIMESTAMP WITH TIME ZONE" for column in cursor.description):
+                    projection = [f'CAST("{name.replace(chr(34),chr(34)*2)}" AS VARCHAR) AS "{name.replace(chr(34),chr(34)*2)}"' if str(column[1]) == "TIMESTAMP WITH TIME ZONE" else '"'+name.replace('"','""')+'"' for name,column in zip(columns,cursor.description)]
+                    cursor = connection.execute("SELECT "+", ".join(projection)+" FROM ("+verified["sql"]+") AS serialized")
+                rows = cursor.fetchmany(context.budget.max_rows + 1)
+                return SqlExecution(verified["sql"], True, columns,
+                    [{name:self._json_value(value) for name,value in zip(columns,row)} for row in rows[:context.budget.max_rows]],
+                    column_metadata=verified["columns"], truncated=len(rows)>context.budget.max_rows)
+        except AnalysisSqlRejected as exc:
+            return SqlExecution(sql, False, error=str(exc), diagnostic=exc.diagnostic)
+        except (ValueError, RuntimeError, duckdb.Error, OSError) as exc:
+            return SqlExecution(sql, False, error=str(exc), diagnostic=dict(stage="analysis_execution",code="execution_error",message=str(exc),rejected_sql=sql))
+
+    @contextmanager
+    def connect_analysis(self, database: str, execution_context, execution_control=None):
+        """Fresh server-owned connection plus scoped catalog; no global mutation.
+
+        This is not exposed through execute/MCP until the SQL guard is installed.
+        """
+        from .analysis_scope import build_analysis_scope
+        if database != "askdata_mock":
+            raise ValueError("Analysis scopes only support askdata_mock")
+        with self.connect(database) as connection:
+            if execution_control is not None: execution_control.attach(connection)
+            try:
+                catalog = build_analysis_scope(connection, execution_context)
+                if execution_control is not None: execution_control.check()
+                yield connection, catalog
+            finally:
+                if execution_control is not None: execution_control.detach()
 
     def _validate_sql(
         self,
@@ -107,11 +183,11 @@ class DuckDbEngine:
         allowed = {
             table["id"] for table in SCHEMA if table.get("database", "askdata_mock") == database
         }
-        cte_names = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
         referenced = {
-            table.name
-            for table in statement.find_all(exp.Table)
-            if table.name not in cte_names
+            source.name
+            for scope in traverse_scope(statement)
+            for source in scope.sources.values()
+            if isinstance(source, exp.Table)
         }
         unknown = {name for name in referenced if name not in allowed}
         if unknown:
@@ -124,6 +200,9 @@ class DuckDbEngine:
             }
             if denied:
                 raise ValueError("SQL引用了当前用户无权访问的数据表")
+        if self.require_managed_finance and referenced.intersection({"cashflow_events", "payment_events", "refund_events"}):
+            from ..demo_data_lifecycle import require_ready_dataset
+            require_ready_dataset(self._database_folder(database))
         return cleaned
 
     def _database_folder(self, database: str) -> Path:

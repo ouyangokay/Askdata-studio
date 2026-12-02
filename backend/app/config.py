@@ -24,6 +24,17 @@ def load_env(path: Path | None = None) -> None:
 load_env()
 
 
+def optional_bool(name: str) -> bool | None:
+    value = os.getenv(name, '').strip().lower()
+    if not value:
+        return None
+    if value in {'true', '1', 'yes', 'on'}:
+        return True
+    if value in {'false', '0', 'no', 'off'}:
+        return False
+    raise ValueError(f'{name} must be a boolean')
+
+
 @dataclass(frozen=True)
 class Settings:
     api_key: str = os.getenv("LLM_API_KEY", "")
@@ -31,6 +42,7 @@ class Settings:
         "LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
     ).rstrip("/")
     llm_model: str = os.getenv("LLM_MODEL", "qwen-plus")
+    llm_enable_thinking: bool | None = optional_bool("LLM_ENABLE_THINKING")
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "text-embedding-v4")
     embedding_dimensions: int = int(os.getenv("EMBEDDING_DIMENSIONS", "1024"))
     embedding_base_url: str = os.getenv("EMBEDDING_BASE_URL", "").rstrip("/")
@@ -68,6 +80,23 @@ class Settings:
     )
     context_table_row_limit: int = int(os.getenv("CONTEXT_TABLE_ROW_LIMIT", "50"))
     route_context_turns: int = int(os.getenv("ROUTE_CONTEXT_TURNS", "6"))
+
+    analysis_database_calls: int = int(os.getenv("ANALYSIS_DATABASE_CALLS", "8"))
+    analysis_model_calls: int = int(os.getenv("ANALYSIS_MODEL_CALLS", "12"))
+    analysis_item_timeout_seconds: int = int(os.getenv("ANALYSIS_ITEM_TIMEOUT_SECONDS", "30"))
+    analysis_active_timeout_seconds: int = int(os.getenv("ANALYSIS_ACTIVE_TIMEOUT_SECONDS", "120"))
+    analysis_confirmation_ttl_seconds: int = int(os.getenv("ANALYSIS_CONFIRMATION_TTL_SECONDS", "900"))
+    analysis_max_rows: int = int(os.getenv("ANALYSIS_MAX_ROWS", "200"))
+
+    def __post_init__(self):
+        self.analysis_budget  # Fail fast for invalid configuration; never silently raise caps.
+
+    @property
+    def analysis_budget(self):
+        from .models import AnalysisBudget
+        return AnalysisBudget(database_calls=self.analysis_database_calls,model_calls=self.analysis_model_calls,
+            item_timeout_seconds=self.analysis_item_timeout_seconds,active_timeout_seconds=self.analysis_active_timeout_seconds,
+            confirmation_ttl_seconds=self.analysis_confirmation_ttl_seconds,max_rows=self.analysis_max_rows)
 
     @property
     def session_archive_file(self) -> Path:

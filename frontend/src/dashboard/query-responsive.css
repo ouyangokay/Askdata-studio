@@ -1,0 +1,83 @@
+/* Query breakpoints follow the available content container. */
+.studio-existing { container: query-workspace / inline-size; display: flex; flex-direction: column; }
+.existing-query-view { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.studio-existing .app-layout {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: 244px minmax(0, 1fr) 360px;
+}
+.studio-existing .chat-column { width: 100%; min-width: 0; height: 100%; min-height: 0; }
+.studio-existing .chat-header > div { min-width: 0; }
+.studio-existing .model-state { flex-shrink: 0; white-space: nowrap; }
+.studio-existing .scope-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.studio-existing .scope-grid strong { overflow-wrap: anywhere; }
+.query-drawer-close, .query-drawer-backdrop { display: none; }
+
+/* Reset viewport-based drawer declarations for this nested view. */
+.studio-existing .history-sidebar {
+  position: static; width: auto; min-height: 0; height: 100%; transform: none; box-shadow: none;
+}
+.studio-existing .query-panel {
+  position: static; width: auto; min-height: 0; height: 100%; transform: none; box-shadow: none;
+}
+.studio-existing .mobile-menu, .studio-existing .config-trigger { display: none; }
+
+@container query-workspace (max-width: 1100px) {
+  .studio-existing .app-layout { grid-template-columns: 224px minmax(0, 1fr); }
+  .studio-existing .query-panel {
+    position: absolute; inset: 0 0 0 auto; z-index: 45;
+    width: min(360px, 92cqi); height: 100%;
+    transform: translateX(100%); visibility: hidden;
+    box-shadow: -12px 0 35px #19332320;
+  }
+  .studio-existing .query-panel.open { transform: none; visibility: visible; }
+  .studio-existing .config-trigger { display: block; flex-shrink: 0; margin-left: auto; white-space: nowrap; }
+  .studio-existing .model-state { display: none; }
+  .studio-existing .query-panel .query-drawer-close { display: block; }
+  .studio-existing .context-backdrop { display: block; }
+  .studio-existing .scope-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 0; }
+}
+
+@container query-workspace (max-width: 720px) {
+  .studio-existing .app-layout { display: block; }
+  .studio-existing .history-sidebar {
+    position: absolute; inset: 0 auto 0 0; z-index: 45;
+    width: min(244px, 88cqi); height: 100%;
+    transform: translateX(-100%); visibility: hidden;
+    box-shadow: 12px 0 35px #19332320;
+  }
+  .studio-existing .history-sidebar.open { transform: none; visibility: visible; }
+  .studio-existing .history-sidebar .query-drawer-close { display: block; }
+  .studio-existing .history-backdrop { display: block; }
+  .studio-existing .mobile-menu { display: block; flex-shrink: 0; }
+  .studio-existing .chat-header { padding: 0 15px; gap: 8px; }
+  .studio-existing .chat-header > div { flex: 1; }
+  .studio-existing .prompt-list { grid-template-columns: 1fr; }
+}
+
+.studio-existing .query-drawer-backdrop {
+  position: absolute; inset: 0; z-index: 44;
+  border: 0; background: #172b3640; cursor: pointer;
+}
+.studio-existing .query-drawer-close {
+  align-self: flex-end; flex-shrink: 0; padding: 6px 10px;
+  border: 1px solid #dce3df; border-radius: 6px;
+  background: white; color: #207456; cursor: pointer;
+}
+@container query-workspace (max-width: 420px) {
+  .studio-existing .scope-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.studio-existing .desktop-history-toggle { display:block; border:0; border-radius:6px; background:#e3f2ef; color:#087f72; padding:6px 8px; font-size:11px; white-space:nowrap; }
+@container query-workspace (min-width:721px) {
+  .studio-existing .app-layout.history-collapsed { grid-template-columns:minmax(0,1fr) 360px; }
+  .studio-existing .history-collapsed .history-sidebar { display:none; }
+}
+@container query-workspace (min-width:721px) and (max-width:1100px) {
+  .studio-existing .app-layout.history-collapsed { grid-template-columns:minmax(0,1fr); }
+}
+@container query-workspace (max-width:720px) {
+  .studio-existing .desktop-history-toggle { display:none; }
+}

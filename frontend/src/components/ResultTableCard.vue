@@ -113,7 +113,7 @@ function exportExcel(event: MouseEvent) {
     <header class="data-card-header">
       <div class="data-card-heading">
         <span class="sheet-icon">▦</span>
-        <div><strong>{{ title }}</strong><small>{{ rows.length.toLocaleString("zh-CN") }} 行 · {{ updatedAt }}</small></div>
+        <div><strong :title="title">{{ title }}</strong><small>{{ rows.length.toLocaleString("zh-CN") }} 行 · {{ updatedAt }}</small></div>
       </div>
       <div class="data-card-actions">
         <slot name="actions"></slot>
@@ -155,9 +155,15 @@ function exportExcel(event: MouseEvent) {
 </template>
 
 <style scoped>
-.data-card { overflow: hidden; border: 1px solid #dfe7e2; border-radius: 15px; background: #fff; box-shadow: 0 12px 34px rgba(34, 68, 49, .08); }
+.data-card { container: result-card / inline-size; min-width: 0; overflow: hidden; border: 1px solid #dfe7e2; border-radius: 15px; background: #fff; box-shadow: 0 12px 34px rgba(34, 68, 49, .08); }
 .data-card-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 13px 16px; border-bottom: 1px solid #e9eeea; background: linear-gradient(135deg, #fbfdfb, #f4f9f6); }
 .data-card-heading, .data-card-actions { display: flex; align-items: center; gap: 10px; }.data-card-heading { min-width: 0; }
+.data-card-header { flex-wrap: wrap; }
+.data-card-heading { flex: 1 1 220px; max-width: 100%; }
+.data-card-heading > div { min-width: 0; }
+.data-card-heading small { overflow-wrap: anywhere; }
+.data-card-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-left: auto; }
+.data-card-actions :deep(button), .export-button { flex: none; white-space: nowrap; }
 .sheet-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 10px; color: #24714f; background: #e3f1e8; font-size: 14px; }
 .data-card-heading strong, .data-card-heading small { display: block; }.data-card-heading strong { overflow: hidden; color: #28382f; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }.data-card-heading small { margin-top: 4px; color: #8a968f; font-size: 8px; }
 .data-card-actions :deep(button), .export-button { min-height: 30px; padding: 0 10px; border: 1px solid #dce4df; border-radius: 8px; color: #5f6d65; background: #fff; font-size: 8px; }
@@ -173,5 +179,11 @@ function exportExcel(event: MouseEvent) {
 .table-state { display: flex; min-height: 180px; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: #87928c; }.table-state > span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #edf3ef; }.table-state strong { font-size: 10px; }.table-state small { font-size: 8px; }.table-state.error { color: #a45143; }
 .state-spinner { border: 2px solid #dbe9e0; border-top-color: #277454; border-radius: 50% !important; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (max-width: 620px) { .data-card-header { align-items: flex-start; flex-direction: column; }.data-card-actions { width: 100%; justify-content: flex-end; }.data-card-footer { gap: 8px; }.data-table td, .data-table th { padding: 10px; } }
+@container result-card (max-width: 360px) {
+  .data-card-header { align-items: stretch; flex-direction: column; gap: 12px; }
+  .data-card-heading { flex-basis: auto; }
+  .data-card-actions { width: 100%; }
+  .data-card-footer { flex-wrap: wrap; gap: 8px; }
+  .data-table td, .data-table th { padding: 10px; }
+}
 </style>

@@ -19,6 +19,9 @@ class DateRangeResult(BaseModel):
 
 
 class DatabaseQueryResult(BaseModel):
+    diagnostic: dict[str, Any] | None = None
+    column_metadata: list[dict[str, Any]] = Field(default_factory=list)
+    truncated: bool = False
     database: str = Field(description="执行查询的数据库名称")
     sql: str = Field(description="实际执行或尝试执行的SQL")
     success: bool = Field(description="SQL是否执行成功")

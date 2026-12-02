@@ -19,6 +19,7 @@ class SchemaGraphBuilder:
         self,
         hits: list[dict[str, Any]],
         access_scope: AccessScope | dict[str, Any] | None = None,
+        relation_catalog: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         scope = (
             access_scope
@@ -27,13 +28,22 @@ class SchemaGraphBuilder:
             if access_scope is not None
             else None
         )
+        tables_by_id = dict(self.tables)
+        request_tables = set(relation_catalog or {})
+        if request_tables:
+            from ..errors import PipelineStageError
+            if not scope or 'admin' not in scope.roles or not scope.allows_table('askdata_mock','cashflow_events'):
+                raise PipelineStageError('schema_access_control','无权构建回款关系图')
+            for name in request_tables:
+                tables_by_id[name] = dict(id=name,label='受控回款流水',database='askdata_mock',
+                    description='服务端限定地区/日期的成功支付与退款，事件一行；客户/订单/商品键已唯一关联。',fields=[])
         if scope:
             hits = [
                 hit
                 for hit in hits
-                if scope.allows_table(str(hit.get("database_id") or ""), hit["table_id"])
+                if (hit["table_id"] in request_tables if request_tables else scope.allows_table(str(hit.get("database_id") or ""), hit["table_id"]))
             ]
-        allowed_tables = set(scope.allowed_tables) if scope else set(self.tables)
+        allowed_tables = request_tables or (set(scope.allowed_tables) if scope else set(self.tables))
         selected_tables = set(hit["table_id"] for hit in hits)
         relations = self._shortest_path_relations(selected_tables, allowed_tables)
         graph_tables = set(selected_tables)
@@ -50,6 +60,7 @@ class SchemaGraphBuilder:
                 "type": hit["field_type"],
                 "description": hit.get("field_description", ""),
                 "role": hit.get("field_role", ""),
+                "unit": hit.get("field_unit"),
                 "source": hit.get("source", "retrieval"),
                 "score": hit.get("score", 0),
             }
@@ -78,13 +89,13 @@ class SchemaGraphBuilder:
         tables = [
             {
                 "id": table_id,
-                "label": self.tables[table_id]["label"],
-                "description": self.tables[table_id]["description"],
-                "domain": self.tables[table_id].get("domain", ""),
-                "database": self.tables[table_id].get("database", "askdata_mock"),
+                "label": tables_by_id[table_id]["label"],
+                "description": tables_by_id[table_id]["description"],
+                "domain": tables_by_id[table_id].get("domain", ""),
+                "database": tables_by_id[table_id].get("database", "askdata_mock"),
             }
             for table_id in sorted(graph_tables)
-            if table_id in self.tables
+            if table_id in tables_by_id
         ]
         joins = [
             {
@@ -100,6 +111,7 @@ class SchemaGraphBuilder:
         )
         databases = sorted({table["database"] for table in tables})
         return {
+            "relation_catalog": relation_catalog or {},
             "database": databases[0] if len(databases) == 1 else None,
             "databases": databases,
             "graph_version": hashlib.sha256(version_source.encode("utf-8")).hexdigest()[:12],
@@ -118,6 +130,10 @@ class SchemaGraphBuilder:
                     lines.append(
                         f"  - {field['id']} | {field['label']} | {field['type']} | {field.get('description', '')}"
                     )
+        if graph.get("relation_catalog"):
+            lines.append("检索结果不构成授权；只允许查询本轮受控关系，禁止绕过读取原始支付/退款/订单/客户/商品表。主体和比较期必须区分，不得默认合计。")
+            for name, metadata in graph['relation_catalog'].items():
+                lines.append(f"受控关系 {name} | scope_id={metadata['scope_id']} | role={metadata['role']} | scope={json.dumps(metadata['scope'],ensure_ascii=False)}")
         for join in graph.get("joins", []):
             lines.append(
                 f"关联: {join['left_table']}.{join['left_field']} = "

@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from ..errors import ClarificationExpiredError, PipelineStageError
 from ..models import (
     ClarificationRequest,
+    ConfirmationDecision,
+    AnalysisRetryRequest,
     LoginRequest,
     QueryRequest,
     QueryResult,
@@ -16,7 +18,8 @@ from ..models import (
     WorkspaceConfig,
 )
 from ..security import AuthService, AuthUser
-from ..services.askdata_service import AskDataService
+from ..services.analysis_confirmations import ConfirmationConflict
+from ..services.askdata_service import AskDataService, AnalysisContextInvalid, AnalysisDataUnavailable
 
 
 router = APIRouter(prefix="/api")
@@ -45,11 +48,14 @@ def health() -> dict:
 
 
 @router.post("/auth/login")
-def login(payload: LoginRequest) -> dict:
+def login(payload: LoginRequest, authorization: str | None = Header(default=None, alias="Authorization")) -> dict:
     result = auth_service.login(payload.username, payload.password)
     if not result:
         raise HTTPException(status_code=401, detail="账号或密码错误")
     token, user = result
+    previous=auth_service.authenticate(authorization)
+    if previous and previous.user_id!=user.user_id:
+        service.analysis_confirmations.invalidate_user(previous.user_id)
     return {"access_token": token, "token_type": "bearer", "user": user.public()}
 
 
@@ -61,8 +67,9 @@ def me(user: AuthUser = Depends(require_user)) -> dict[str, str]:
 @router.post("/auth/logout")
 def logout(
     authorization: str | None = Header(default=None, alias="Authorization"),
-    _: AuthUser = Depends(require_user),
+    user: AuthUser = Depends(require_user),
 ) -> dict[str, bool]:
+    service.analysis_confirmations.invalidate_user(user.user_id)
     auth_service.logout(authorization)
     return {"logged_out": True}
 
@@ -138,7 +145,14 @@ def conversation(session_id: str, user: AuthUser = Depends(require_user)) -> dic
     for turn in item["turns"]:
         result = turn["result"]
         if result.get("status") == "waiting_clarification":
-            turn["clarification_resumable"] = bool(pending and pending["result"].task_id == result.get("task_id"))
+            resumable = bool(pending and pending["result"].task_id == result.get("task_id"))
+            if resumable and result.get("confirmation"):
+                try:
+                    confirmation = service.analysis_confirmations.read(pending["confirmation_context"], pending["result"].analysis_plan)
+                    resumable = confirmation.status == "waiting_confirmation"
+                except (ConfirmationConflict, PermissionError, KeyError):
+                    resumable = False
+            turn["clarification_resumable"] = resumable
     return item
 
 
@@ -149,9 +163,19 @@ def save_conversation_workspace(
     user: AuthUser = Depends(require_user),
 ) -> dict[str, bool]:
     try:
-        saved = service.context.archive.save_workspace(
-            user.user_id, session_id, payload.model_dump(exclude_none=True)
+        if payload.analysis_context:
+            service.validate_analysis_context(payload.analysis_context.model_dump(mode="json"), user.user_id)
+        saved = service.save_conversation_workspace(
+            user.user_id, session_id, payload.model_dump(mode="json", exclude_none=True)
         )
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except AnalysisContextInvalid as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except sqlite3.Error as error:
         raise HTTPException(status_code=503, detail="工作区保存失败，请稍后重试") from error
     if not saved:
@@ -162,7 +186,7 @@ def save_conversation_workspace(
 @router.delete("/conversations/{session_id}")
 def delete_conversation(session_id: str, user: AuthUser = Depends(require_user)) -> dict[str, bool]:
     try:
-        deleted = service.context.delete_conversation(user.user_id, session_id)
+        deleted = service.delete_conversation(user.user_id, session_id)
     except sqlite3.Error as error:
         raise HTTPException(status_code=503, detail="对话删除失败，请稍后重试") from error
     if not deleted:
@@ -175,9 +199,15 @@ def query(
     payload: QueryRequest,
     user: AuthUser = Depends(require_user),
 ) -> QueryResult:
-    workspace = payload.workspace.model_dump(exclude_none=True) if payload.workspace else None
+    workspace = payload.workspace.model_dump(mode="json", exclude_none=True) if payload.workspace else None
     try:
         return service.submit(payload.query, payload.session_id, workspace, user.user_id)
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except AnalysisContextInvalid as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except sqlite3.Error as error:
         raise HTTPException(status_code=503, detail="会话归档保存失败，请稍后重试") from error
     except ValueError as error:
@@ -200,6 +230,10 @@ def clarify(
         raise HTTPException(status_code=404, detail="查询任务不存在") from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail="无效的澄清选项") from error
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except AnalysisContextInvalid as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except PermissionError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
 
@@ -213,8 +247,53 @@ def task(
         return service.get_task(task_id, user.user_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail="查询任务不存在") from error
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except AnalysisContextInvalid as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except PermissionError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
+
+
+def _analysis_confirmation(task_id, user, decision=None):
+    try:
+        return service.analysis_confirmation(task_id,user.user_id,decision)
+    except KeyError as error:
+        raise HTTPException(status_code=404,detail="查询任务不存在") from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403,detail=str(error)) from error
+    except ConfirmationConflict as error:
+        raise HTTPException(status_code=409,detail=str(error)) from error
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503,detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422,detail=str(error)) from error
+
+
+@router.get("/tasks/{task_id}/analysis-confirmation", response_model=QueryResult)
+def read_analysis_confirmation(task_id: str, user: AuthUser = Depends(require_user)):
+    return _analysis_confirmation(task_id,user)
+
+
+@router.post("/tasks/{task_id}/analysis-confirmation", response_model=QueryResult)
+def decide_analysis_confirmation(task_id: str, payload: ConfirmationDecision, user: AuthUser = Depends(require_user)):
+    return _analysis_confirmation(task_id,user,payload)
+
+
+@router.post("/tasks/{task_id}/analysis-items/{item_id}/retry", response_model=QueryResult)
+def retry_analysis_item(task_id: str, item_id: str, payload: AnalysisRetryRequest, user: AuthUser = Depends(require_user)):
+    try:
+        return service.retry_analysis_item(task_id,item_id,user.user_id,payload.plan_version,payload.result_version)
+    except KeyError as error:
+        raise HTTPException(status_code=404,detail="查询任务或项目不存在") from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403,detail=str(error)) from error
+    except ConfirmationConflict as error:
+        raise HTTPException(status_code=409,detail=str(error)) from error
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503,detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422,detail=str(error)) from error
 
 
 @router.post("/memories")
@@ -226,6 +305,10 @@ def save_memory(
         service.save_memory(payload.task_id, user.user_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail="没有可保存的查询结果") from error
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except AnalysisContextInvalid as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except PermissionError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
     return {"saved": True}
@@ -249,6 +332,10 @@ def save_field_memory(
             payload.field_type,
             user.user_id,
         )
+    except AnalysisDataUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except AnalysisContextInvalid as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except PermissionError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:

@@ -32,6 +32,8 @@ class ModelClient:
             "temperature": self.config.temperature if temperature is None else temperature,
             "stream": False,
         }
+        if self.config.llm_enable_thinking is not None:
+            payload["enable_thinking"] = self.config.llm_enable_thinking
         result = self._post(self.config.chat_url, payload)
         try:
             return str(result["choices"][0]["message"]["content"]).strip()
