@@ -41,6 +41,9 @@ class PreparedRequest:
     response: str = ""
     response_type: ResponseType = "answer"
     source: str = "model"
+    requires_fresh_data: bool = False
+    required_evidence_ids: list[str] = field(default_factory=list)
+    scope_intent: str = "none"
 
 
 class RequestPreprocessor:
@@ -49,7 +52,7 @@ class RequestPreprocessor:
     def __init__(self, model_client: ModelClient) -> None:
         self.model_client = model_client
 
-    def prepare(self, query: str, recent_context: str) -> PreparedRequest:
+    def prepare(self, query: str, recent_context: str, analysis_routing: dict[str, Any] | None = None) -> PreparedRequest:
         system = """你是问数系统的请求预处理器，一次完成上下文聚合、意图判断和必要回复。
 
 意图边界：
@@ -81,7 +84,12 @@ Schema检索信息。data_qa和direct_response不提取Schema信息。
 database_query必须填写standalone_query和retrieval，response为空。
 data_qa必须清空standalone_query、response和retrieval。
 direct_response必须填写response，并清空standalone_query和retrieval。不要猜表名。"""
+        if analysis_routing is not None:
+            system += "\n服务端提供 analysis_routing：默认条件不可改写；仅列出的成功证据可用于解读。新统计/最新数据 requires_fresh_data=true；data_qa 必须返回 required_evidence_ids，不得用条件卡片当查询结果。范围外明确需求 scope_intent=extension，含糊修改=ambiguous，否则 none。扩展需求不是授权，不能声称已读取。额外JSON字段：requires_fresh_data(bool)、required_evidence_ids(string[])、scope_intent(none/ambiguous/extension)。"
         user = f"当前问题：{query}\n近期轻量上下文：{recent_context or '无'}"
+        if analysis_routing is not None:
+            import json
+            user += "\nanalysis_routing：" + json.dumps(analysis_routing, ensure_ascii=False)
         try:
             payload = self.model_client.chat_json(system, user)
         except RuntimeError as exc:
@@ -98,7 +106,17 @@ direct_response必须填写response，并清空standalone_query和retrieval。�
                 source="model_unavailable_fallback",
             )
         try:
-            return self._parse(payload, query)
+            prepared = self._parse(payload, query)
+            if analysis_routing is not None:
+                fresh = payload.get("requires_fresh_data", False)
+                if not isinstance(fresh, bool):
+                    raise ValueError("requires_fresh_data must be boolean")
+                prepared.requires_fresh_data = fresh
+                prepared.required_evidence_ids = self._strings(payload.get("required_evidence_ids"))
+                prepared.scope_intent = str(payload.get("scope_intent") or "none")
+                if prepared.scope_intent not in {"none", "ambiguous", "extension"}:
+                    raise ValueError("Invalid scope_intent")
+            return prepared
         except (ValueError, KeyError, TypeError) as exc:
             raise PipelineStageError("request_preprocessing", str(exc)) from exc
 

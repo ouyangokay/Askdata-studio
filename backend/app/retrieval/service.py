@@ -316,7 +316,7 @@ class SchemaIndex:
             samples = [
                 DuckDbEngine._json_value(row[0])
                 for row in connection.execute(
-                    f'SELECT DISTINCT "{field["name"]}" FROM "{table["id"]}" '
+                    f'SELECT DISTINCT CAST("{field["name"]}" AS VARCHAR) FROM "{table["id"]}" '
                     f'WHERE "{field["name"]}" IS NOT NULL LIMIT 5'
                 ).fetchall()
             ]
@@ -439,3 +439,50 @@ class SchemaIndex:
             sort_keys=True,
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def include_analysis_relations(retrieval, relation_catalog):
+    """Request-local supplement after ordinary retrieval/workspace selection.
+
+    Retain raw hits as provenance, never as permission to read raw facts.
+    This does not mutate the index, input retrieval or saved workspace.
+    """
+    from copy import deepcopy
+    from ..database import ANALYSIS_RELATION_FIELDS
+    result = deepcopy(retrieval)
+    result['raw_hits'] = result.get('hits', [])
+    hits = []
+    for name, relation in relation_catalog.items():
+        for column, info in relation['columns'].items():
+            hits.append(dict(doc_id=f'{name}.{column}', table_id=name, database_id='askdata_mock',
+                table_label='受控回款流水', field_name=column, field_label=column,
+                field_type=info['type'], field_description=ANALYSIS_RELATION_FIELDS[column],
+                field_unit='minor' if column in ('signed_amount_minor','payment_minor','refund_minor') else None,
+                field_role='metric' if column in ('signed_amount_minor','payment_minor','refund_minor') else 'dimension',
+                score=1.0, source='analysis_scope', selection_reason='server_required'))
+    result['hits'] = hits
+    result['selected_count'] = len(hits)
+    result['table_candidates'] = SchemaIndex._table_candidates(hits)
+    result['relation_catalog'] = deepcopy(relation_catalog)
+    return result
+
+
+def analysis_discovery_catalog(default_context, access_scope, execution_context=None):
+    """Describe allowed request relations without reading sources or granting access."""
+    from ..models import AnalysisContext, AnalysisExecutionContext
+    from ..querying.analysis_scope import analysis_relation_catalog
+    from ..database import ANALYSIS_RELATION_FIELDS
+    scope = access_scope if isinstance(access_scope, AccessScope) else AccessScope.from_dict(access_scope)
+    required = ('cashflow_events','payment_events','refund_events','orders_current','orders_history','customers','products')
+    if 'admin' not in scope.roles or not all(scope.allows_table('askdata_mock',name) for name in required):
+        raise PipelineStageError('analysis_context', '无权检索受控回款关系')
+    default = AnalysisContext.model_validate(default_context)
+    if execution_context is not None:
+        execution = AnalysisExecutionContext.model_validate(execution_context)
+        if execution.user_id != scope.user_id or execution.default_context != default:
+            raise PipelineStageError('analysis_context', '执行上下文与身份或默认条件不一致')
+        if execution.approved_scopes and not execution.confirmation_ids:
+            raise PipelineStageError('analysis_context', '比较范围缺少服务端确认引用')
+        return analysis_relation_catalog(execution)
+    return {'analysis_subject':dict(scope_id='subject',role='subject',discovery_only=True,
+        scope=default.model_dump(mode='json'),columns={name:dict(type='BIGINT' if name in ('signed_amount_minor','payment_minor','refund_minor') else 'TIMESTAMPTZ' if name=='occurred_at' else 'DATE' if name=='order_date' else 'VARCHAR') for name in ANALYSIS_RELATION_FIELDS})}

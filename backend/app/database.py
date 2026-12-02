@@ -154,3 +154,43 @@ RELATIONS = [
         "relation_type": "business",
     },
 ]
+
+
+# Finance amounts are integer cents; convert to yuan only for presentation.
+for _table, _columns, _description in [
+    ("payment_events", ["payment_id", "order_id", "paid_at", "amount_minor", "status", "region_snapshot", "customer_level_snapshot"], "支付流水；成功支付按支付时间统计，地区与客户等级采用支付快照"),
+    ("refund_events", ["refund_id", "payment_id", "refunded_at", "amount_minor", "status"], "退款流水；按退款时间统计，通过 payment_id 关联原支付快照"),
+    ("cashflow_events", ["event_id", "event_type", "occurred_at", "region", "customer_level", "signed_amount_minor", "payment_minor", "refund_minor"], "净回款语义视图：成功支付为正，成功退款为负；金额单位为分，除以100为元；退款使用原支付地区与等级"),
+]:
+    SCHEMA.append({
+        "id": _table, "label": _table, "database": "askdata_mock", "domain": "经营净回款",
+        "description": _description, "business_terms": ["净回款", "支付流水", "退款", "支付快照"],
+        "primary_key": [_columns[0]],
+        "fields": [_field(column, column, "BIGINT" if column.endswith("minor") else "TIMESTAMPTZ" if column.endswith("_at") else "VARCHAR",
+                          "整数分金额（100分=1元）" if column.endswith("minor") else _description,
+                          [], "metric" if column.endswith("minor") else "dimension", "sum" if column.endswith("minor") else "none") for column in _columns],
+    })
+RELATIONS.append({"left_table": "refund_events", "left_field": "payment_id", "right_table": "payment_events", "right_field": "payment_id", "description": "退款关联原支付，继承支付时地区及客户等级快照"})
+
+# Request-only catalog supplement; deliberately NOT added to global SCHEMA or
+# RELATIONS. Discovery of these names never grants raw-table access.
+ANALYSIS_RELATION_FIELDS = {
+    'event_id': '唯一流水事件；支付与退款使用不同前缀',
+    'payment_id': '原支付键；退款继承原支付快照',
+    'refund_id': '退款键；支付行为空',
+    'order_id': '当前及历史订单唯一并集键',
+    'event_type': 'payment/refund；仅成功流水',
+    'occurred_at': '支付或退款实际发生时间，上海完整日半开区间',
+    'region': '支付地区快照，不取客户当前地区',
+    'customer_level': '支付等级快照，退款沿用原支付等级',
+    'signed_amount_minor': '净回款整数分：成功支付减成功退款',
+    'payment_minor': '支付整数分，退款行零',
+    'refund_minor': '退款整数分，支付行零',
+    'customer_id': '由原订单唯一追溯的客户键',
+    'customer_name': '客户当前名称，无历史名称快照',
+    'product_id': '由原订单唯一追溯的商品键',
+    'product_name': '商品当前名称，无历史名称快照',
+    'order_category': '原订单记载品类',
+    'current_product_category': '当前商品品类，不冒充支付时快照',
+    'order_date': '原下单日期，不代替支付日期',
+}

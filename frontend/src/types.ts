@@ -1,3 +1,4 @@
+import type { AnalysisContext } from './dashboard/types'
 export interface SchemaField {
   name: string
   label: string
@@ -104,6 +105,20 @@ export interface CoderToolCall {
 }
 
 export interface QueryResult {
+  analysis_plan?: AnalysisPlan | null
+  execution_context?: AnalysisExecutionContext | null
+  execution_status?: AnalysisExecutionStatus | null
+  completeness?: 'complete' | 'partial' | 'none' | 'waiting' | null
+  requested_analysis_context?: AnalysisContext | null
+  confirmation?: AnalysisConfirmation | null
+  query_results?: AnalysisItemResult[]
+  result_history?: AnalysisItemResult[]
+  missing_items?: MissingAnalysisItem[]
+  primary_item_id?: string | null
+  evidence_refs?: string[]
+
+  queried_at?: string | null
+  effective_analysis_context?: AnalysisContext | null
   task_id: string
   status: "waiting_clarification" | "completed" | "failed"
   route: "database_query" | "data_qa" | "direct_response"
@@ -148,6 +163,7 @@ export interface QueryResult {
 }
 
 export interface WorkspaceConfig {
+  analysis_context?: AnalysisContext
   schema_fields?: ConfirmedField[]
   analysis_table_ids?: string[]
   analysis_tables?: AnalysisTablePayload[]
@@ -163,6 +179,11 @@ export interface AnalysisTablePayload {
 }
 
 export interface AnalysisSource {
+  evidence_id?: string
+  queried_at?: string | null
+  scope?: AnalysisContext
+  completeness?: string | null
+  missing_items?: MissingAnalysisItem[]
   task_id: string
   title: string
   query: string
@@ -204,4 +225,53 @@ export interface LoginResponse {
   access_token: string
   token_type: "bearer"
   user: AuthUser
+}
+
+// Routing contract v1. Server-created scopes are not workspace authorization.
+export interface AnalysisScope {
+  scope_id: string
+  role: 'subject' | 'comparison'
+  region: string
+  period_start: string
+  period_end_exclusive: string
+  purpose: string
+}
+export interface QueryItem {
+  item_id: string; purpose: string; depends_on: string[]; scope_ids: string[]
+  metrics: string[]; output_unit: 'minor' | 'yuan' | 'ratio' | 'count' | 'text'; required: boolean
+}
+export interface AnalysisPlan { plan_id: string; version: number; items: QueryItem[]; requested_scopes?: AnalysisScope[] }
+export interface AnalysisBudget {
+  database_calls: number; model_calls: number; item_timeout_seconds: number
+  active_timeout_seconds: number; confirmation_ttl_seconds: number; max_rows: number
+}
+export type AnalysisExecutionStatus = 'planned' | 'waiting_confirmation' | 'approved' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'expired'
+export interface AnalysisExecutionContext {
+  user_id: string; session_id: string; turn_id: string; plan_id: string; plan_version: number
+  default_context_version: number; default_context: AnalysisContext; subject_scope: AnalysisScope
+  approved_scopes: AnalysisScope[]; confirmation_ids: string[]; budget: AnalysisBudget
+}
+export interface AnalysisConfirmation {
+  confirmation_id: string; user_id: string; session_id: string; turn_id: string; plan_id: string
+  plan_version: number; default_context_version: number; requested_scopes: AnalysisScope[]
+  status: 'waiting_confirmation' | 'approved' | 'cancelled' | 'expired'
+  created_at: string; expires_at: string
+}
+export interface ConfirmationDecision {
+  confirmation_id: string; plan_version: number; decision: 'confirm' | 'cancel'
+}
+export interface AnalysisColumn {
+  name: string; metric?: string | null; unit: 'minor' | 'yuan' | 'ratio' | 'count' | 'text' | 'date'; source_expression: string
+}
+export interface AnalysisDiagnostic { stage: string; code: string; message: string; rejected_sql?: string | null }
+export type AnalysisItemStatus = 'succeeded' | 'failed' | 'skipped' | 'cancelled' | 'unauthorized' | 'timeout' | 'budget_exhausted'
+export interface AnalysisItemResult {
+  item_id: string; purpose: string; status: AnalysisItemStatus; scope_ids: string[]
+  evidence_id?: string | null; queried_at?: string | null; sql?: string | null
+  columns: AnalysisColumn[]; rows: Record<string, unknown>[]; truncated: boolean
+  diagnostic?: AnalysisDiagnostic | null; attempt: number; result_version: number; dependency_evidence_ids: string[]
+}
+export interface MissingAnalysisItem {
+  item_id: string; purpose: string; reason: string
+  status: Exclude<AnalysisItemStatus, 'succeeded'> | 'waiting_confirmation'
 }

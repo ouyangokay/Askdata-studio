@@ -71,7 +71,10 @@ class SessionContext:
             result.task_id, session_id, query, workspace,
             result.model_dump(mode="json"), user_id if session_id.startswith(f"{user_id}:") else None,
         )
+        previous=self.tasks.get(result.task_id,{})
+        retained={key:previous[key] for key in ("confirmation_context",) if key in previous and previous.get("session_id")==session_id and previous.get("user_id")==user_id}
         self.tasks[result.task_id] = {
+            **retained,
             "query": query,
             "session_id": session_id,
             "workspace": workspace,
@@ -212,6 +215,41 @@ class SessionContext:
             })
         return output
 
+    def routing_evidence(self, session_id: str) -> list[dict[str, Any]]:
+        """Only server-held results in this scoped session; not client table payloads."""
+        output = []
+        for task_id in self.session_tasks.get(session_id, [])[-self.route_context_turns:]:
+            task = self.tasks.get(task_id)
+            if not task or task.get("session_id") != session_id:
+                continue
+            result = task["result"]
+            if result.route != "database_query":
+                continue
+            if result.query_results and result.execution_context:
+                execution = result.execution_context
+                scopes = {scope.scope_id: scope for scope in [execution.subject_scope, *execution.approved_scopes]}
+                for item in result.query_results:
+                    if item.status != "succeeded" or len(item.scope_ids) != 1 or item.scope_ids[0] not in scopes:
+                        continue
+                    from ..querying.models import display_analysis_table
+                    display_columns, display_rows = display_analysis_table(item.columns, item.rows[:self.table_row_limit])
+                    scope = scopes[item.scope_ids[0]]
+                    recorded = {**execution.default_context.model_dump(mode="json"), "region":scope.region,
+                                "period_start":scope.period_start.isoformat(), "period_end_exclusive":scope.period_end_exclusive.isoformat()}
+                    output.append(dict(evidence_id=item.evidence_id,task_id=task_id,status="succeeded",scope=recorded,default_context=execution.default_context.model_dump(mode='json'),
+                        queried_at=item.queried_at.isoformat(),completeness=result.completeness,
+                        columns=[c.name for c in display_columns],rows=display_rows,
+                        column_metadata=[c.model_dump(mode='json') for c in display_columns],
+                        unit_guidance='数值按 column_metadata.unit 表示；单位 yuan 的金额已经由分转换为元，不要再次转换，也不要根据列名后缀猜单位。',
+                        metrics=[c.metric for c in item.columns if c.metric],missing_items=[m.model_dump() for m in result.missing_items]))
+            elif result.status == "completed" and result.effective_analysis_context is not None:
+                output.append(dict(evidence_id=task_id,task_id=task_id,status="succeeded",
+                    scope=result.effective_analysis_context.model_dump(mode="json"),
+                    queried_at=result.queried_at.isoformat() if result.queried_at else None,
+                    completeness=result.completeness or "unknown",columns=result.columns,
+                    rows=result.rows[:self.table_row_limit],missing_items=[m.model_dump() for m in result.missing_items]))
+        return output
+
     def recent_result_context(self, session_id: str) -> str:
         result = self.latest_table_result(session_id)
         if not result:
@@ -283,6 +321,7 @@ class SessionContext:
     @staticmethod
     def query_workspace(workspace: dict[str, Any]) -> dict[str, Any]:
         return {
+            "analysis_context": workspace.get("analysis_context"),
             "schema_fields": list(workspace.get("schema_fields") or []),
             "confirmed_schema_tables": list(workspace.get("confirmed_schema_tables") or []),
             "confirmed_parameters": dict(workspace.get("confirmed_parameters") or {}),

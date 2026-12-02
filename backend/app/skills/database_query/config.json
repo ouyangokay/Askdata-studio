@@ -6,9 +6,10 @@
     "resolve_date_range",
     "query_*"
   ],
-  "max_tool_calls": 3,
+  "max_tool_calls": 8,
   "output_actions": [
     "call_tool",
-    "clarify"
+    "clarify",
+    "plan"
   ]
 }

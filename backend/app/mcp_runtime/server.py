@@ -20,6 +20,8 @@ READ_ONLY = ToolAnnotations(
 def create_local_mcp_server(
     engine: DuckDbEngine | None = None,
     access_scope: AccessScope | None = None,
+    execution_context=None,
+    execution_control=None,
 ) -> MCPServer:
     """创建与FastAPI运行在同一进程中的MCP服务。"""
     database_engine = engine or DuckDbEngine()
@@ -54,7 +56,10 @@ def create_local_mcp_server(
             if table.get("database") == database
             and scope.allows_table(database, table["id"])
         ]
-        handler = build_database_query_tool(database, database_engine, scope)
+        if execution_context is not None:
+            from ..querying.analysis_scope import analysis_relation_catalog
+            tables = list(analysis_relation_catalog(execution_context))
+        handler = build_database_query_tool(database, database_engine, scope, execution_context, execution_control)
         server.tool(
             name=f"query_{database}",
             title=f"查询数据库 {database}",

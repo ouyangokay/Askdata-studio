@@ -6,11 +6,23 @@ from typing import Any, TypedDict
 class QueryState(TypedDict, total=False):
     """LangGraph 工作流状态。"""
 
+    analysis_plan: dict[str, Any]
+    execution_context: dict[str, Any]
+    execution_status: str
+    confirmation: dict[str, Any] | None
+    confirmation_id: str | None
+    default_context_version: int
+    query_results: list[dict[str, Any]]
+    missing_items: list[dict[str, Any]]
+    evidence_refs: list[str]
+    completeness: str
     task_id: str
     query: str
     session_id: str
     workspace: dict[str, Any]
     access_scope: dict[str, Any]
+    routing_evidence: list[dict[str, Any]]
+    scope_request: dict[str, Any] | None
     route_context: str
     short_term_context: str
     recent_result_context: str
@@ -23,6 +35,7 @@ class QueryState(TypedDict, total=False):
     rewritten: bool
     extraction: dict[str, Any]
     retrieval: dict[str, Any]
+    relation_catalog: dict[str, Any]
     schema_graph: dict[str, Any]
     schema_context: str
     database_names: list[str]
