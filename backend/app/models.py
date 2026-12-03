@@ -142,8 +142,8 @@ class AnalysisBudget(BaseModel):
     # Hard ceilings; later executors may lower these, never silently raise them.
     database_calls: int = Field(default=8, ge=1, le=8)
     model_calls: int = Field(default=12, ge=1, le=12)
-    item_timeout_seconds: int = Field(default=30, ge=1, le=30)
-    active_timeout_seconds: int = Field(default=120, ge=1, le=120)
+    item_timeout_seconds: int = Field(default=60, ge=1, le=60)
+    active_timeout_seconds: int = Field(default=240, ge=1, le=240)
     confirmation_ttl_seconds: int = Field(default=900, ge=1, le=900)
     max_rows: int = Field(default=200, ge=1, le=200)
 
