@@ -83,8 +83,8 @@ class Settings:
 
     analysis_database_calls: int = int(os.getenv("ANALYSIS_DATABASE_CALLS", "8"))
     analysis_model_calls: int = int(os.getenv("ANALYSIS_MODEL_CALLS", "12"))
-    analysis_item_timeout_seconds: int = int(os.getenv("ANALYSIS_ITEM_TIMEOUT_SECONDS", "30"))
-    analysis_active_timeout_seconds: int = int(os.getenv("ANALYSIS_ACTIVE_TIMEOUT_SECONDS", "120"))
+    analysis_item_timeout_seconds: int = int(os.getenv("ANALYSIS_ITEM_TIMEOUT_SECONDS", "60"))
+    analysis_active_timeout_seconds: int = int(os.getenv("ANALYSIS_ACTIVE_TIMEOUT_SECONDS", "240"))
     analysis_confirmation_ttl_seconds: int = int(os.getenv("ANALYSIS_CONFIRMATION_TTL_SECONDS", "900"))
     analysis_max_rows: int = int(os.getenv("ANALYSIS_MAX_ROWS", "200"))
 
